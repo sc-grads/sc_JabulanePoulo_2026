@@ -208,6 +208,28 @@ function Books() {
     </div>
   );
 }
+const handleFilter = async (e) => {
+  e.preventDefault();
+  if (useAISearch && search.trim()) {
+    setLoading(true);
+    try {
+      const res = await fetch(`${import.meta.env.VITE_API_URL}/api/ai/semantic-search`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query: search })
+      });
+      const data = await res.json();
+      setBooks(data.results || []);
+      setTotalBooks(data.results?.length || 0);
+    } catch (err) {
+      setError("AI search failed");
+    } finally {
+      setLoading(false);
+    }
+  } else {
+    loadBooks(1); // Standard search
+  }
+};
 
 /* ============================================================
    PAGINATION

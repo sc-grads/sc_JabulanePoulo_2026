@@ -1,0 +1,113 @@
+.ai-chat-toggle {
+  position: fixed;
+  bottom: 24px;
+  right: 24px;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: #5b4bdb;
+  color: white;
+  border: none;
+  box-shadow: 0 4px 12px rgba(91, 75, 219, 0.4);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 9999;
+  transition: transform 0.2s;
+}
+
+.ai-chat-toggle:hover { transform: scale(1.05); }
+
+.ai-chat-window {
+  position: fixed;
+  bottom: 90px;
+  right: 24px;
+  width: 350px;
+  height: 500px;
+  background: #fff;
+  border-radius: 16px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.15);
+  display: flex;
+  flex-direction: column;
+  z-index: 9999;
+  overflow: hidden;
+  border: 1px solid #e0e0ec;
+}
+
+.ai-chat-header {
+  padding: 1rem;
+  background: #5b4bdb;
+  color: #fff;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.ai-chat-header h3 { margin: 0; font-size: 1rem; }
+.ai-status { font-size: 0.7rem; background: rgba(255,255,255,0.2); padding: 2px 8px; border-radius: 99px; }
+
+.ai-chat-messages {
+  flex: 1;
+  padding: 1rem;
+  overflow-y: auto;
+  background: #faf9ff;
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+}
+
+.ai-msg {
+  padding: 0.8rem 1rem;
+  border-radius: 12px;
+  font-size: 0.9rem;
+  line-height: 1.4;
+  max-width: 85%;
+}
+
+.ai-msg.user {
+  background: #5b4bdb;
+  color: #fff;
+  align-self: flex-end;
+  border-bottom-right-radius: 2px;
+}
+
+.ai-msg.assistant {
+  background: #fff;
+  color: #1a1a2e;
+  align-self: flex-start;
+  border-bottom-left-radius: 2px;
+  box-shadow: 0 2px 6px rgba(0,0,0,0.05);
+}
+
+.ai-msg.typing { font-style: italic; color: #888; }
+
+.ai-chat-input {
+  display: flex;
+  padding: 0.8rem;
+  background: #fff;
+  border-top: 1px solid #eee;
+  gap: 0.5rem;
+}
+
+.ai-chat-input input {
+  flex: 1;
+  padding: 0.6rem 1rem;
+  border: 1px solid #ddd;
+  border-radius: 99px;
+  outline: none;
+}
+
+.ai-chat-input input:focus { border-color: #5b4bdb; }
+
+.ai-chat-input button {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: none;
+  background: #5b4bdb;
+  color: #fff;
+  cursor: pointer;
+}
+
+.ai-chat-input button:disabled { opacity: 0.5; }

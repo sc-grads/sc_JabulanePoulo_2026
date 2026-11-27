@@ -336,6 +336,7 @@ class Book(db.Model):
     image_url = db.Column(db.String(500), nullable=True)
     sale_percent = db.Column(db.Integer, nullable=True)   # 1..99
     sale_start = db.Column(db.DateTime, nullable=True)
+    embedding = db.Column(db.JSON, nullable=True)
     sale_end = db.Column(db.DateTime, nullable=True)
     created_at = db.Column(
         db.DateTime,
@@ -668,6 +669,49 @@ class PasswordReset(db.Model):
         server_default=db.func.current_timestamp()
     )
 
+# ============================================================
+# AI CHAT MODELS
+# ============================================================
+
+class ChatSession(db.Model):
+    __tablename__ = "chat_sessions"
+
+    session_id = db.Column(db.String(255), primary_key=True)
+
+    user_id = db.Column(
+        db.Integer,
+        db.ForeignKey("users.user_id"),
+        nullable=True
+    )
+
+    created_at = db.Column(
+        db.DateTime,
+        server_default=db.func.current_timestamp()
+    )
+
+
+class ChatMessage(db.Model):
+    __tablename__ = "chat_messages"
+
+    message_id = db.Column(db.Integer, primary_key=True)
+
+    session_id = db.Column(
+        db.String(255),
+        db.ForeignKey("chat_sessions.session_id", ondelete="CASCADE"),
+        nullable=False
+    )
+
+    role = db.Column(
+        db.Enum("user", "assistant"),
+        nullable=False
+    )
+
+    content = db.Column(db.Text, nullable=False)
+
+    created_at = db.Column(
+        db.DateTime,
+        server_default=db.func.current_timestamp()
+    )
 
 # ============================================================
 # ROLE CHECKER
@@ -2861,7 +2905,7 @@ def get_analytics():
     return jsonify({
         "range_days": days,
         "summary": {
-            "total_revenue": round(total_revenue, 2),
+            "total_revenue": float(db.session.query(db.func.sum(Order.total_amount)).scalar() or 0),
             "total_orders": total_orders,
             "total_units": int(total_units),
             "avg_order_value": avg_order_value
@@ -2877,6 +2921,7 @@ def get_analytics():
         },
         "low_stock": low_stock_list
     }), 200
+
 
 # ============================================================
 # GET ALL CUSTOMERS (ADMIN)
@@ -4138,6 +4183,138 @@ def choose_return_resolution(return_id):
         }
     }), 200
 
+from ai_service import (
+    get_embedding,
+    cosine_similarity,
+    generate_chat_response,
+    generate_personal_recommendation,
+    generate_admin_insights
+)
+
+@app.route("/api/ai/chat", methods=["POST"])
+def ai_smart_chat():
+    data = request.get_json() or {}
+    message = data.get("message")
+    session_id = data.get("session_id") or str(uuid.uuid4())
+    current_path = data.get("current_path", "/home")
+
+    if not message:
+        return jsonify({"message": "Message is required"}), 400
+
+    # 1. Check user login
+    user_id = None
+    user_role = "guest"
+    user_name = "Guest"
+    try:
+        from flask_jwt_extended import verify_jwt_in_request
+        verify_jwt_in_request(optional=True)
+        identity = get_jwt_identity()
+        if identity:
+            user_id = int(identity)
+            user = db.session.get(User, user_id)
+            if user:
+                user_role = user.role
+                user_name = user.name
+    except Exception:
+        pass
+
+    # 2. Session setup
+       # 2. Session setup
+    if user_id:
+        # If logged in, find their existing session, or create one
+        session = ChatSession.query.filter_by(user_id=user_id)\
+            .order_by(ChatSession.created_at.desc()).first()
+        if not session:
+            session = ChatSession(session_id=str(uuid.uuid4()), user_id=user_id)
+            db.session.add(session)
+            db.session.commit()
+        session_id = session.session_id
+    else:
+        # Guest logic
+        session = db.session.get(ChatSession, session_id)
+        if not session:
+            session = ChatSession(session_id=session_id, user_id=None)
+            db.session.add(session)
+            db.session.commit()
+
+    # Get history
+    history_msgs = ChatMessage.query.filter_by(session_id=session_id)\
+        .order_by(ChatMessage.created_at.desc()).limit(10).all()
+    history = [{"role": m.role, "content": m.content} for m in reversed(history_msgs)]
+
+    # Save user msg
+    db.session.add(ChatMessage(session_id=session_id, role="user", content=message))
+    db.session.commit()
+
+    # 3. Fetch Catalogue and build a clean string for the AI (INCLUDING IMAGE URLS)
+    all_books = Book.query.all()
+    
+    catalogue_string = "Here are the books we sell:\n"
+    for b in all_books:
+        img_url = b.image_url or ""
+        catalogue_string += f"- {b.title} by {b.author} | Link: /books/{b.book_id} | Image: {img_url}\n"
+
+    # 4. Route to the correct AI brain
+    if user_role == "admin" and current_path.startswith("/admin"):
+        top_books = db.session.query(Book.title, db.func.sum(OrderItem.quantity).label('sales'))\
+            .join(OrderItem).group_by(Book.book_id).order_by(db.desc('sales')).limit(5).all()
+        low_stock = Book.query.filter(Book.stock_quantity <= 3).limit(5).all()
+        stats_data = {
+            "top_books": [
+                {"title": b.title, "sold": int(b.sales or 0)}   # ← int() fixes it
+                for b in top_books
+            ],
+            "low_stock_alerts": [
+                {"title": b.title, "stock": int(b.stock_quantity or 0)}
+                for b in low_stock
+            ],
+            "total_orders": Order.query.count(),
+            "total_revenue": float(db.session.query(db.func.sum(Order.total_amount)).scalar() or 0),
+        }
+        ai_response = generate_admin_insights(stats_data, message)
+
+    elif user_role == "customer":
+        past_orders_query = db.session.query(Book.title).join(OrderItem, Book.book_id == OrderItem.book_id)\
+            .join(Order, Order.order_id == OrderItem.order_id)\
+            .filter(Order.user_id == user_id, Order.status.in_(['paid', 'delivered'])).all()
+        past_orders = [o.title for o in past_orders_query]
+        
+        ai_response = generate_personal_recommendation(user_name, past_orders, message, catalogue_string)
+
+    else:
+        ai_response = generate_chat_response(message, history, catalogue_string)
+
+    # Save AI response
+    db.session.add(ChatMessage(session_id=session_id, role="assistant", content=ai_response))
+    db.session.commit()
+
+    return jsonify({"session_id": session_id, "response": ai_response}), 200
+
+# ============================================================
+# GET AI CHAT HISTORY
+# ============================================================
+@app.route("/api/ai/history", methods=["GET"])
+@jwt_required()
+def get_ai_history():
+    user_id = get_jwt_identity()
+    
+    # Find the most recent chat session for this user
+    session = ChatSession.query.filter_by(user_id=int(user_id))\
+        .order_by(ChatSession.created_at.desc()).first()
+        
+    if not session:
+        return jsonify({"messages": [], "session_id": None}), 200
+
+    # Get all messages for this session
+    messages = ChatMessage.query.filter_by(session_id=session.session_id)\
+        .order_by(ChatMessage.created_at.asc()).all()
+
+    history = [{"role": m.role, "content": m.content} for m in messages]
+
+    return jsonify({
+        "session_id": session.session_id,
+        "messages": history
+    }), 200
 # ============================================================
 # START
 # ============================================================

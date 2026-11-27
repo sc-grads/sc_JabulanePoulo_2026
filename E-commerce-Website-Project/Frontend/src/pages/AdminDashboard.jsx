@@ -268,9 +268,17 @@ function AdminDashboard() {
                         <td>{b.author}</td>
                         <td className="cell-price">R{Number(b.price).toFixed(2)}</td>
                         <td>
-                          <span className={`stock-pill ${b.stock_quantity > 0 ? "in" : "out"}`}>
-                            {b.stock_quantity}
-                          </span>
+                            <span
+                              className={`stock-pill ${
+                                 b.stock_quantity === 0 
+                                  ? "out" 
+                                  : b.stock_quantity < 5 
+                                      ? "low" 
+                                      : "in"
+                              }`}
+                           >
+                              {b.stock_quantity}
+                           </span>
                         </td>
                         <td className="actions-cell">
                           <button className="edit" onClick={() => handleStartEdit(b)}>Edit</button>

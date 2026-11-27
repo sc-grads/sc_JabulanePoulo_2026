@@ -24,6 +24,7 @@ import AdminBookRequests from './pages/AdminBookRequests'
 import AdminFeedback from './pages/AdminFeedback'
 import AdminAnalytics from './pages/AdminAnalytics'
 
+import AIChatWidget from './components/AIChatWidget'
 function App() {
   return (
     <BrowserRouter>
@@ -54,6 +55,12 @@ function App() {
         <Route path="/admin/feedback" element={<AdminFeedback />} />
         <Route path="/admin/analytics" element={<AdminAnalytics />} />
       </Routes>
+      {/* 
+        The AI Chat Widget sits OUTSIDE the Routes.
+        This ensures the floating chat bubble stays alive 
+        and doesn't reload when navigating between pages.
+      */}
+      <AIChatWidget />
     </BrowserRouter>
   )
 }

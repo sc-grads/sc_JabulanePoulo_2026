@@ -332,6 +332,10 @@
   background: #d4edda;
   color: #155724;
 }
+.stock-pill.low {
+  background: #fff4d9;
+  color: #a06a00;
+}
 
 .stock-pill.out {
   background: #f8d7da;
