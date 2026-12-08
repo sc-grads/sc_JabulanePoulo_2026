@@ -4195,7 +4195,7 @@ from ai_service import (
 def ai_smart_chat():
     data = request.get_json() or {}
     message = data.get("message")
-    session_id = data.get("session_id") or str(uuid.uuid4())
+    session_id = data.get("session_id")
     current_path = data.get("current_path", "/home")
 
     if not message:
@@ -4218,24 +4218,21 @@ def ai_smart_chat():
     except Exception:
         pass
 
-    # 2. Session setup
-       # 2. Session setup
-    if user_id:
-        # If logged in, find their existing session, or create one
-        session = ChatSession.query.filter_by(user_id=user_id)\
-            .order_by(ChatSession.created_at.desc()).first()
-        if not session:
-            session = ChatSession(session_id=str(uuid.uuid4()), user_id=user_id)
-            db.session.add(session)
-            db.session.commit()
-        session_id = session.session_id
-    else:
-        # Guest logic
+        # 2. Session setup
+    # If the frontend sends a specific session_id, use it.
+    # If it sends null (because the user clicked "New Chat"), create a new one.
+    if session_id:
         session = db.session.get(ChatSession, session_id)
-        if not session:
-            session = ChatSession(session_id=session_id, user_id=None)
-            db.session.add(session)
-            db.session.commit()
+    else:
+        session = None
+
+    if not session:
+        # Create a brand new session ID
+        new_session_id = str(uuid.uuid4())
+        session = ChatSession(session_id=new_session_id, user_id=user_id)
+        db.session.add(session)
+        db.session.commit()
+        session_id = new_session_id # Update the variable so the response returns the new ID
 
     # Get history
     history_msgs = ChatMessage.query.filter_by(session_id=session_id)\
@@ -4256,24 +4253,28 @@ def ai_smart_chat():
 
     # 4. Route to the correct AI brain
     if user_role == "admin" and current_path.startswith("/admin"):
+        # ADMIN ANALYST (Only when on Admin pages)
         top_books = db.session.query(Book.title, db.func.sum(OrderItem.quantity).label('sales'))\
             .join(OrderItem).group_by(Book.book_id).order_by(db.desc('sales')).limit(5).all()
         low_stock = Book.query.filter(Book.stock_quantity <= 3).limit(5).all()
         stats_data = {
-            "top_books": [
-                {"title": b.title, "sold": int(b.sales or 0)}   # ← int() fixes it
-                for b in top_books
-            ],
-            "low_stock_alerts": [
-                {"title": b.title, "stock": int(b.stock_quantity or 0)}
-                for b in low_stock
-            ],
+            "top_books": [{"title": b.title, "sold": int(b.sales or 0)} for b in top_books],
+            "low_stock_alerts": [{"title": b.title, "stock": int(b.stock_quantity)} for b in low_stock],
             "total_orders": Order.query.count(),
-            "total_revenue": float(db.session.query(db.func.sum(Order.total_amount)).scalar() or 0),
         }
         ai_response = generate_admin_insights(stats_data, message)
+        
+    elif user_role == "admin" and not current_path.startswith("/admin"):
+        # ADMIN ON STOREFRONT (Act like a normal personal assistant)
+        past_orders_query = db.session.query(Book.title).join(OrderItem, Book.book_id == OrderItem.book_id)\
+            .join(Order, Order.order_id == OrderItem.order_id)\
+            .filter(Order.user_id == user_id, Order.status.in_(['paid', 'delivered'])).all()
+        past_orders = [o.title for o in past_orders_query]
+        
+        ai_response = generate_personal_recommendation(user_name, past_orders, message, catalogue_string)
 
     elif user_role == "customer":
+        # CUSTOMER ASSISTANT
         past_orders_query = db.session.query(Book.title).join(OrderItem, Book.book_id == OrderItem.book_id)\
             .join(Order, Order.order_id == OrderItem.order_id)\
             .filter(Order.user_id == user_id, Order.status.in_(['paid', 'delivered'])).all()
@@ -4282,6 +4283,7 @@ def ai_smart_chat():
         ai_response = generate_personal_recommendation(user_name, past_orders, message, catalogue_string)
 
     else:
+        # GUEST
         ai_response = generate_chat_response(message, history, catalogue_string)
 
     # Save AI response
@@ -4291,21 +4293,28 @@ def ai_smart_chat():
     return jsonify({"session_id": session_id, "response": ai_response}), 200
 
 # ============================================================
-# GET AI CHAT HISTORY
+# GET AI CHAT HISTORY (Specific Session or Latest)
 # ============================================================
 @app.route("/api/ai/history", methods=["GET"])
 @jwt_required()
 def get_ai_history():
     user_id = get_jwt_identity()
+    requested_session = request.args.get("session_id")
     
-    # Find the most recent chat session for this user
-    session = ChatSession.query.filter_by(user_id=int(user_id))\
-        .order_by(ChatSession.created_at.desc()).first()
+    if requested_session:
+        # Fetch the specific session requested
+        session = ChatSession.query.filter_by(
+            session_id=requested_session, 
+            user_id=int(user_id)
+        ).first()
+    else:
+        # Default to the latest session (for initial page load)
+        session = ChatSession.query.filter_by(user_id=int(user_id))\
+            .order_by(ChatSession.created_at.desc()).first()
         
     if not session:
         return jsonify({"messages": [], "session_id": None}), 200
 
-    # Get all messages for this session
     messages = ChatMessage.query.filter_by(session_id=session.session_id)\
         .order_by(ChatMessage.created_at.asc()).all()
 
@@ -4315,6 +4324,59 @@ def get_ai_history():
         "session_id": session.session_id,
         "messages": history
     }), 200
+
+# ============================================================
+# GET ALL CHAT SESSIONS (For History Sidebar)
+# ============================================================
+@app.route("/api/ai/sessions", methods=["GET"])
+@jwt_required()
+def get_chat_sessions():
+    user_id = get_jwt_identity()
+    
+    sessions = ChatSession.query.filter_by(user_id=int(user_id))\
+        .order_by(ChatSession.created_at.desc()).all()
+        
+    result = []
+    for s in sessions:
+        # Get the first user message to use as the "Title" of the chat
+        first_msg = ChatMessage.query.filter_by(session_id=s.session_id, role='user')\
+            .order_by(ChatMessage.created_at.asc()).first()
+            
+        title = first_msg.content if first_msg else "New Conversation"
+        # Truncate title if it's too long
+        if len(title) > 30:
+            title = title[:30] + "..."
+            
+        result.append({
+            "session_id": s.session_id,
+            "title": title,
+            "created_at": s.created_at.isoformat() if s.created_at else None
+        })
+        
+    return jsonify({"sessions": result}), 200
+
+# ============================================================
+# DELETE A SPECIFIC CHAT SESSION
+# ============================================================
+@app.route("/api/ai/sessions/<string:session_id>", methods=["DELETE"])
+@jwt_required()
+def delete_chat_session(session_id):
+    user_id = get_jwt_identity()
+    
+    session = ChatSession.query.filter_by(
+        session_id=session_id, 
+        user_id=int(user_id)
+    ).first()
+    
+    if not session:
+        return jsonify({"message": "Session not found"}), 404
+        
+    ChatMessage.query.filter_by(session_id=session_id).delete()
+    db.session.delete(session)
+    db.session.commit()
+    
+    return jsonify({"message": "Session deleted successfully"}), 200
+
 # ============================================================
 # START
 # ============================================================
