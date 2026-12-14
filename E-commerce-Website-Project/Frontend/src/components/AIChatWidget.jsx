@@ -356,7 +356,6 @@ export default function AIChatWidget() {
         onCancel={() => setDeleteTarget(null)}
       />
 
-
       <Toast 
         open={toast.open} 
         type={toast.type} 
